@@ -26,6 +26,10 @@
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+
+    <!-- Copia as dependências (DinkToPdf, QRCoder...) para o bin também no netstandard2.0,
+         para projetos que referenciam a DLL diretamente -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
 </PropertyGroup>
 
   <!-- NuGet packages (replaces packages.config + HintPath references) -->
@@ -40,6 +44,11 @@
           CopyToOutputDirectory="PreserveNewest"
           Pack="true"
           PackagePath="runtimes/linux-x64/native" />
+    <None Include="..\..\libs\libwkhtmltox.dll"
+          Link="libwkhtmltox.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          Pack="true"
+          PackagePath="runtimes/win-x64/native" />
   </ItemGroup>
 
   <!-- net48-only framework references that do NOT exist on .NET Standard -->
