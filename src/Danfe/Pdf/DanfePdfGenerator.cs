@@ -16,16 +16,34 @@ public sealed class DanfePdfGenerator
         return new SynchronizedConverter(new PdfTools());
     }
 
+    private const string NativeFileName = "libwkhtmltox.dll";
+
     // No ASP.NET (.NET Framework) o diretório do processo é o do w3wp.exe e as DLLs gerenciadas
     // rodam de uma cópia (shadow copy), então o Windows não encontra a libwkhtmltox.dll na pasta bin.
     // Carregá-la antes pelo caminho completo faz o DllImport do DinkToPdf reutilizar o módulo já carregado.
+    //
+    // DLLs nativas não entram no shadow copy: carregar direto da bin deixaria o arquivo travado
+    // enquanto o processo (w3wp) estiver vivo, impedindo publicações. Por isso a DLL é copiada para
+    // uma pasta temporária (uma por versão do arquivo) e carregada de lá, deixando a bin livre.
     private static void PreloadNativeLibrary()
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             return;
 
-        const string fileName = "libwkhtmltox.dll";
+        var source = FindNativeLibrary();
+        if (source == null)
+            return;
 
+        var shadow = TryCreateShadowCopy(source);
+        if (shadow != null && LoadLibrary(shadow) != IntPtr.Zero)
+            return;
+
+        // Fallback: carrega da origem (trava o arquivo, mas mantém a geração funcionando).
+        LoadLibrary(source);
+    }
+
+    private static string? FindNativeLibrary()
+    {
         var candidates = new[]
         {
             AppDomain.CurrentDomain.RelativeSearchPath,
@@ -40,12 +58,59 @@ public sealed class DanfePdfGenerator
 
             foreach (var dir in directory!.Split(';'))
             {
+                if (string.IsNullOrWhiteSpace(dir))
+                    continue;
+
                 var fullDir = Path.IsPathRooted(dir) ? dir : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, dir);
-                var path = Path.Combine(fullDir, fileName);
-                if (File.Exists(path) && LoadLibrary(path) != IntPtr.Zero)
-                    return;
+                var path = Path.Combine(fullDir, NativeFileName);
+                if (File.Exists(path))
+                    return path;
             }
         }
+
+        return null;
+    }
+
+    private static string? TryCreateShadowCopy(string source)
+    {
+        try
+        {
+            var info = new FileInfo(source);
+            // Pasta identificada por tamanho + data da DLL: se a DLL mudar, uma nova cópia é criada.
+            var version = info.Length.ToString("x") + "_" + info.LastWriteTimeUtc.Ticks.ToString("x");
+            var targetDir = Path.Combine(Path.GetTempPath(), "Direction.NFSe.Danfe", version);
+            var target = Path.Combine(targetDir, NativeFileName);
+
+            if (File.Exists(target) && new FileInfo(target).Length == info.Length)
+                return target;
+
+            Directory.CreateDirectory(targetDir);
+
+            // Copia para um nome temporário e renomeia, evitando que outro processo
+            // (ex.: reciclagem sobreposta do pool) carregue um arquivo copiado pela metade.
+            var temp = Path.Combine(targetDir, Guid.NewGuid().ToString("N") + ".tmp");
+            File.Copy(source, temp, true);
+            try
+            {
+                File.Move(temp, target);
+            }
+            catch (IOException)
+            {
+                // Outro processo já criou a cópia ao mesmo tempo.
+                TryDelete(temp);
+            }
+
+            return File.Exists(target) ? target : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); } catch { }
     }
 
     private static string? GetOriginalAssemblyDirectory()
